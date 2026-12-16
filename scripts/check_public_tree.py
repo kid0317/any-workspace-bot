@@ -33,8 +33,20 @@ def public_files():
     return sorted(set(p for p in raw.decode().split('\0') if p and (ROOT/p).is_file()))
 
 
+def ignored_paths(files):
+    """Also catch force-added private files covered by the ignore rules."""
+    if not files:
+        return []
+    result = subprocess.run(
+        ['git', '-c', 'core.excludesFile=/dev/null', 'check-ignore', '--no-index', '--stdin', '-z'],
+        cwd=ROOT, input=('\0'.join(files)+'\0').encode(), capture_output=True, check=False)
+    if result.returncode not in (0, 1):
+        raise RuntimeError('git ignore check failed')
+    return [p for p in result.stdout.decode().split('\0') if p]
+
+
 def inspect(files):
-    findings = []
+    findings = [{'path': p, 'rule': 'ignored-file-in-public-tree'} for p in ignored_paths(files)]
     for name in files:
         path = Path(name)
         if private_path(name):
@@ -76,7 +88,9 @@ def main():
         commits = subprocess.check_output(['git', 'rev-list', 'HEAD'], cwd=ROOT, text=True).splitlines()
         for commit in commits:
             names = subprocess.check_output(['git', 'ls-tree', '-r', '--name-only', '-z', commit], cwd=ROOT).decode().split('\0')
-            for name in filter(None, names):
+            names = list(filter(None, names))
+            findings.extend({'commit': commit, 'path': name, 'rule': 'ignored-file-in-history'} for name in ignored_paths(names))
+            for name in names:
                 if private_path(name):
                     findings.append({'commit': commit, 'path': name, 'rule': 'private-file'})
                     continue
