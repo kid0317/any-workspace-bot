@@ -36,13 +36,18 @@ func (s *delayedInput) Prepare(ctx context.Context, _ domain.App, in domain.Inpu
 }
 func (s *delayedInput) Discard(context.Context, []domain.Input, string) error { return nil }
 
-func TestUnconfirmedPreparationTimeoutKeepsQueuedTextBehindBarrier(t *testing.T) {
+func TestUnconfirmedPreparationWaitsForExitThenContinuesQueuedText(t *testing.T) {
 	repo := newMemoryRepo()
 	input := &delayedInput{started: make(chan struct{}), release: make(chan struct{})}
-	defer close(input.release)
 	app := domain.App{ID: "a", Enabled: true, WorkspaceDir: t.TempDir(), WorkspaceMode: "work", Profile: domain.Profile{InputPolicy: `{"version":1,"files":true}`}}
-	m := New(repo, &fakeConversation{}, enginegateway.NewMock(0), func(domain.App) output.Client { return &fakeClient{} }, Options{Inputs: input, RunTimeout: 20 * time.Millisecond, StopTimeout: 20 * time.Millisecond}, nil)
+	m := New(repo, &fakeConversation{}, enginegateway.NewMock(time.Millisecond), func(domain.App) output.Client { return &fakeClient{} }, Options{Inputs: input, RunTimeout: 20 * time.Millisecond, StopTimeout: 20 * time.Millisecond}, nil)
 	defer m.Stop(context.Background())
+	released := false
+	defer func() {
+		if !released {
+			close(input.release)
+		}
+	}()
 	first := domain.Input{MessageID: "file", ChatType: "p2p", ChatID: "chat", SenderID: "s", Kind: "file", Attachments: []domain.Attachment{{ID: "fixture"}}}
 	if err := m.Accept(context.Background(), app, first); err != nil {
 		t.Fatal(err)
@@ -53,22 +58,25 @@ func TestUnconfirmedPreparationTimeoutKeepsQueuedTextBehindBarrier(t *testing.T)
 	}
 	deadline := time.Now().Add(time.Second)
 	for time.Now().Before(deadline) {
-		repo.mu.Lock()
-		blocked := repo.controls["a:p2p:chat"] == "needs_review"
-		repo.mu.Unlock()
-		if blocked {
+		if repo.state("file") == "failed" {
 			time.Sleep(20 * time.Millisecond)
 			repo.mu.Lock()
 			runs := len(repo.runs)
 			repo.mu.Unlock()
-			if runs != 0 || m.Snapshot().Stopping != 1 {
+			if runs != 0 || m.Snapshot().Running != 1 {
 				t.Fatalf("unconfirmed preparation released owner: runs=%d stats=%+v", runs, m.Snapshot())
+			}
+			close(input.release)
+			released = true
+			waitFor(t, func() bool { return repo.state("waiting") == "succeeded" })
+			if m.Snapshot().Stopping != 0 {
+				t.Fatal("finished preparation left channel locked")
 			}
 			return
 		}
 		time.Sleep(time.Millisecond)
 	}
-	t.Fatal("timeout did not persist barrier")
+	t.Fatal("timeout did not report the attachment failure")
 }
 
 func TestStopDuringAttachmentPreparationDoesNotCreateRun(t *testing.T) {

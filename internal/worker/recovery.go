@@ -31,7 +31,6 @@ func (m *Manager) RecoverChannel(ctx context.Context, app, channel, expectedRun 
 		return err
 	}
 	if w != nil {
-		w.blocked.Store(false)
 		w.barrier = false
 	}
 	m.logger.Info("channel_recovered", "app_id", app, "channel_id", channel, "expected_run_id", expectedRun, "stopped_confirmed", true, "effects_reviewed", true)

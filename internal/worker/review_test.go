@@ -24,7 +24,7 @@ func (e unconfirmedEngine) Run(_ context.Context, s domain.Session, in enginegat
 	close(h.done)
 	return h, nil
 }
-func TestCleanupUnconfirmedWinsOverProtocolErrorAndKeepsBarrier(t *testing.T) {
+func TestCleanupUnconfirmedKeepsHistoryAndAllowsNextMessage(t *testing.T) {
 	repo := newMemoryRepo()
 	app := domain.App{ID: "a", Enabled: true, WorkspaceDir: t.TempDir(), WorkspaceMode: "companion", Profile: domain.Profile{ID: "p", Engine: "claude"}}
 	m := New(repo, &nativeConversation{}, unconfirmedEngine{}, func(domain.App) output.Client { return &fakeClient{} }, Options{}, nil)
@@ -40,14 +40,30 @@ func TestCleanupUnconfirmedWinsOverProtocolErrorAndKeepsBarrier(t *testing.T) {
 				t.Fatal("protocol error erased unconfirmed cleanup")
 			}
 			state, _ := repo.ChannelControl(context.Background(), "a:p2p:chat")
-			if state != "needs_review" {
-				t.Fatal("persistent stop barrier was released")
+			if state != "open" {
+				t.Fatal("unknown history locked the entire channel")
 			}
+			if err := m.Accept(context.Background(), app, domain.Input{ChatType: "p2p", ChatID: "chat", SenderID: "sender", MessageID: "next", Text: "new task"}); err != nil {
+				t.Fatal(err)
+			}
+			waitFor(t, func() bool { return len(repo.doneRuns()) == 2 })
 			return
 		}
 		time.Sleep(time.Millisecond)
 	}
 	t.Fatal("run did not settle")
+}
+
+func TestHistoricalReviewMarkerDoesNotRejectNewInput(t *testing.T) {
+	repo := newMemoryRepo()
+	_ = repo.SetChannelControl(context.Background(), "a:p2p:chat", "old-run", "needs_review")
+	app := domain.App{ID: "a", Enabled: true, WorkspaceDir: t.TempDir(), WorkspaceMode: "companion", Profile: domain.Profile{ID: "p", Engine: "claude"}}
+	m := New(repo, &nativeConversation{}, unconfirmedEngine{}, func(domain.App) output.Client { return &fakeClient{} }, Options{}, nil)
+	defer m.Stop(context.Background())
+	if err := m.Accept(context.Background(), app, domain.Input{ChatType: "p2p", ChatID: "chat", SenderID: "sender", MessageID: "new-input", Text: "new task"}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool { return len(repo.doneRuns()) == 1 })
 }
 
 type recoverRepo struct {
@@ -69,10 +85,9 @@ func TestReviewedRecoveryClearsPersistentAndMemoryBarrierOnlyForExpectedRun(t *t
 	m := New(r, &nativeConversation{}, nativeEvents{}, func(domain.App) output.Client { return &fakeClient{} }, Options{}, nil)
 	defer m.Stop(ctx)
 	w := &channelWorker{id: "a:p2p:chat", barrier: true, controls: make(chan domain.Input, 1)}
-	w.blocked.Store(true)
 	m.workers[w.id] = w
 	defer delete(m.workers, w.id) // Synthetic idle worker has no loop to stop.
-	if m.RecoverChannel(ctx, "a", w.id, "wrong") == nil || !w.blocked.Load() {
+	if m.RecoverChannel(ctx, "a", w.id, "wrong") == nil || !w.barrier {
 		t.Fatal("stale confirmation released barrier")
 	}
 	w.active = true
@@ -84,7 +99,7 @@ func TestReviewedRecoveryClearsPersistentAndMemoryBarrierOnlyForExpectedRun(t *t
 		t.Fatal(e)
 	}
 	state, _ := r.ChannelControl(ctx, w.id)
-	if state != "open" || w.blocked.Load() || w.barrier {
+	if state != "open" || w.barrier {
 		t.Fatal("one barrier survived confirmation")
 	}
 }

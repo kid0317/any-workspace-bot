@@ -75,16 +75,24 @@ func TestS03MySQLNativeOpeningAndStartingRecovery(t *testing.T) {
 	if err = db.BindNativeSession(ctx, s); err != nil {
 		t.Fatal("repeated native ID should be idempotent", err)
 	}
+	if err = db.SetChannelControl(ctx, in.ChannelID, r.ID, "needs_review"); err != nil {
+		t.Fatal(err)
+	}
 	if err = db.RecoverInterrupted(ctx); err != nil {
 		t.Fatal(err)
 	}
 	control, err := db.ChannelControl(ctx, in.ChannelID)
-	if err != nil || control != "needs_review" {
-		t.Fatal("starting run lost its restart barrier", err)
+	if err != nil || control != "open" {
+		t.Fatal("historical run blocked the restarted channel", err)
 	}
 	last, err := db.RecentRun(ctx, in.ChannelID)
 	if err != nil || last.State != "needs_review" {
 		t.Fatal("starting run was mistaken for never submitted", err)
+	}
+	// Legacy recovery remains available for old records, but is no longer
+	// required for ordinary messages after a restart.
+	if err = db.SetChannelControl(ctx, in.ChannelID, r.ID, "needs_review"); err != nil {
+		t.Fatal(err)
 	}
 	if db.RecoverChannel(ctx, id, in.ChannelID, "stale-run") == nil || db.RecoverChannel(ctx, "wrong-app", in.ChannelID, r.ID) == nil {
 		t.Fatal("wrong recovery target accepted")

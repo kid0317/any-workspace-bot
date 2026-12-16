@@ -183,7 +183,7 @@ write_unit() {
             printf '%s ' "$(quote_unit "$arg")"
         done
 		if [[ ${ANYBOT_MIGRATION_VERIFY:-0} == 1 ]]; then printf '%s ' "$(quote_unit '-migration-verify')"; fi
-        printf '\nRestart=no\nTimeoutStopSec=65s\nKillMode=control-group\nSendSIGKILL=yes\n\n[Install]\nWantedBy=default.target\n'
+        printf '\nRestart=on-failure\nRestartSec=10s\nTimeoutStopSec=65s\nKillMode=control-group\nSendSIGKILL=yes\n\n[Install]\nWantedBy=default.target\n'
     } > "$temporary"
     mv -f -- "$temporary" "$UNIT_FILE"
 }

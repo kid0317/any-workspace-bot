@@ -588,11 +588,9 @@ func (s *Store) RecoverInterrupted(ctx context.Context) error {
 	}
 	defer tx.Rollback()
 	queries := []string{
-		`UPDATE chat_groups c JOIN awb_runs r ON r.channel_id=c.id JOIN awb_schedule_links l ON l.product_run_id=r.id SET c.control_state='needs_review',c.control_run_id=r.id WHERE r.state IN ('starting','running') AND l.state='running'`,
 		`UPDATE awb_runs r JOIN awb_schedule_links l ON l.product_run_id=r.id SET r.state='needs_review',r.error_code='service_restarted',r.completed_at=CURRENT_TIMESTAMP(3) WHERE r.state IN ('starting','running') AND l.state='running'`,
 		`UPDATE awb_runs r JOIN awb_schedule_links l ON l.product_run_id=r.id SET r.state='interrupted',r.error_code='service_restarted',r.completed_at=CURRENT_TIMESTAMP(3) WHERE r.state='queued' AND l.state IN ('claimed','queued')`,
 		`UPDATE awb_sessions s JOIN awb_runs r ON r.session_id=s.id JOIN awb_schedule_links l ON l.product_run_id=r.id SET s.state='archived' WHERE s.state='active' AND r.state IN ('needs_review','interrupted')`,
-		`UPDATE chat_groups c JOIN awb_runs r ON r.channel_id=c.id JOIN awb_sessions s ON s.id=r.session_id SET c.control_state='needs_review',c.control_run_id=r.id WHERE r.state IN ('starting','running') AND s.engine<>'mock'`,
 		`UPDATE awb_runs r JOIN awb_sessions s ON s.id=r.session_id SET r.state='needs_review',r.error_code='service_restarted',r.completed_at=CURRENT_TIMESTAMP(3) WHERE r.state IN ('starting','running') AND s.engine<>'mock'`,
 		`UPDATE awb_receipts q JOIN awb_runs r ON r.id=q.run_id SET q.state='needs_review',q.reason='service_restarted' WHERE r.state='needs_review' AND q.state IN ('received','queued','starting','running')`,
 		`UPDATE messages m JOIN awb_receipts r ON r.message_id=m.id SET m.status='needs_review',m.error_code='service_restarted',m.completed_at=CURRENT_TIMESTAMP(3) WHERE r.state='needs_review' AND m.status IN ('received','queued','starting','running')`,
@@ -603,6 +601,7 @@ func (s *Store) RecoverInterrupted(ctx context.Context) error {
 		`UPDATE awb_delivery_slots SET state='unknown',error_code='service_restarted' WHERE state='in_flight'`,
 		`UPDATE awb_runs SET delivery_state='interrupted' WHERE delivery_state='pending'`,
 		`UPDATE awb_delivery_slots SET state='cancelled',error_code='service_restarted' WHERE state='pending'`,
+		`UPDATE chat_groups SET control_state='open',control_run_id=NULL WHERE control_state IN ('needs_review','stopping')`,
 	}
 	for _, q := range queries {
 		if _, err = tx.ExecContext(ctx, q); err != nil {

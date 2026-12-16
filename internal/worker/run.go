@@ -195,13 +195,6 @@ func (w *channelWorker) process(batch []domain.Input) bool {
 	lastSeq := uint64(0)
 	stopRequested := func() {
 		cancelRequested = true
-		if realApp(app) {
-			write, done := m.writeContext()
-			if m.repo.SetChannelControl(write, w.id, run.ID, "stopping") != nil {
-				w.controlError = true
-			}
-			done()
-		}
 		cancelRun()
 		if handle != nil {
 			interrupt, cancel := context.WithTimeout(context.Background(), m.options.StopTimeout)
@@ -419,11 +412,7 @@ func (w *channelWorker) process(batch []domain.Input) bool {
 				err = m.repo.FinishRun(write, run.ID, terminal.State, final, terminal.ErrorCode)
 			}
 			if terminal.State == "needs_review" {
-				w.blocked.Store(true)
-				_ = m.repo.SetChannelControl(write, w.id, run.ID, "needs_review")
-				w.mu.Lock()
-				w.barrier = true
-				w.mu.Unlock()
+				w.stopUnconfirmed = true
 			}
 			done()
 			if err != nil {
@@ -432,13 +421,7 @@ func (w *channelWorker) process(batch []domain.Input) bool {
 				terminal.ErrorCode = "run_terminal_persist_failed"
 				if realApp(app) {
 					terminal.State = "needs_review"
-					w.blocked.Store(true)
-					w.mu.Lock()
-					w.barrier = true
-					w.mu.Unlock()
-					write, done := m.writeContext()
-					_ = m.repo.SetChannelControl(write, w.id, run.ID, "needs_review")
-					done()
+					w.stopUnconfirmed = true
 				}
 			}
 			run.State, run.ErrorCode = terminal.State, terminal.ErrorCode
@@ -567,13 +550,8 @@ func (w *channelWorker) process(batch []domain.Input) bool {
 			}
 		case <-stopDeadline:
 			stopDeadline = nil
-			if realApp(app) {
-				write, done := m.writeContext()
-				_ = m.repo.SetChannelControl(write, w.id, run.ID, "needs_review")
-				done()
-			}
 			for _, c := range w.pending {
-				m.reply(app, c.input, "停止处理中／待核对，暂不能执行下一项。", "")
+				m.reply(app, c.input, "停止处理中，完成后会继续处理后续消息。", "")
 			}
 		case <-ticker.C:
 		case <-segmentPause:

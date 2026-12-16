@@ -37,8 +37,6 @@ type Repository interface {
 	BindNativeSession(context.Context, domain.Session) error
 	SetRunExecution(context.Context, string, domain.NativeExecution) error
 	PrepareNativeRun(context.Context, string, domain.NativeExecution) error
-	ChannelControl(context.Context, string) (string, error)
-	SetChannelControl(context.Context, string, string, string) error
 	SetRunDelivery(context.Context, string, string) error
 	PutDelivery(context.Context, domain.Delivery) error
 	ClaimDelivery(context.Context, string, string, int) (bool, error)
@@ -132,7 +130,7 @@ type channelWorker struct {
 	stop, done      chan struct{}
 	pending         []control // owner only
 	controlError    bool
-	blocked         atomic.Bool
+	stopUnconfirmed bool // current control acknowledgement only; never blocks later input
 }
 
 func New(repo Repository, conversations Conversations, engine enginegateway.Engine, clients func(domain.App) output.Client, options Options, logger *slog.Logger) *Manager {
@@ -284,16 +282,6 @@ func (m *Manager) Accept(ctx context.Context, app domain.App, in domain.Input) e
 	if kind == "text" && strings.TrimSpace(in.Text) == "" {
 		m.reject(app, in, "invalid", "empty_text", "请发送非空文本。")
 		return nil
-	}
-	if realApp(app) {
-		state, err := m.repo.ChannelControl(ctx, in.ChannelID)
-		if err != nil {
-			return err
-		}
-		if state != "open" {
-			m.reject(app, in, "rejected", "channel_stopping", "会话停止处理中／待核对，请先查看 /status，暂不能执行下一项。")
-			return nil
-		}
 	}
 	w, reason := m.lockWorker(app, in)
 	if w == nil {
@@ -475,16 +463,13 @@ func (m *Manager) status(ctx context.Context, app domain.App, in domain.Input) s
 			elapsed = time.Since(w.startedAt).Round(time.Second)
 		}
 		if w.barrier {
-			state = "停止处理中／待核对"
+			state = "停止处理中"
 		}
 		w.mu.Unlock()
 	}
 	m.mu.Unlock()
 	text := fmt.Sprintf("当前 Mock 模拟引擎；状态：%s；等待：%d；耗时：%s。token/费用未知。重启前未完成的请求请重新发送，不会自动补跑。", state, queued, elapsed)
 	if realApp(app) {
-		if control, e := m.repo.ChannelControl(ctx, in.ChannelID); e != nil || control != "open" {
-			state = "停止处理中／待核对"
-		}
 		text = fmt.Sprintf("真实会话；状态：%s；等待：%d；耗时：%s。费用未知。未完成任务不会自动补跑。", state, queued, elapsed)
 		text += " 本机执行：完全权限（终端／外目录／联网）。"
 		if app.Profile.ReasoningEffort != "" {
@@ -537,7 +522,11 @@ func (m *Manager) status(ctx context.Context, app domain.App, in domain.Input) s
 		return text + " 历史状态读取失败。"
 	}
 	if last != nil {
-		text += fmt.Sprintf(" 最近执行：%s；投递：%s。", last.State, last.DeliveryState)
+		lastState := last.State
+		if lastState == "needs_review" {
+			lastState = "结果未确认（不会自动重试）"
+		}
+		text += fmt.Sprintf(" 最近执行：%s；投递：%s。", lastState, last.DeliveryState)
 		if last.Usage != nil && last.Usage.InputTokens != nil && last.Usage.OutputTokens != nil {
 			text += fmt.Sprintf(" 输入token：%d；输出token：%d。", *last.Usage.InputTokens, *last.Usage.OutputTokens)
 		}
@@ -695,8 +684,8 @@ func (w *channelWorker) finishControls() {
 	for len(w.pending) > 0 {
 		c := w.pending[0]
 		w.pending = w.pending[1:]
-		if w.blocked.Load() {
-			w.m.reply(w.app, c.input, "执行或停止结果待核对，保留原会话及屏障，暂不能执行下一项。", "failed")
+		if w.stopUnconfirmed {
+			w.m.reply(w.app, c.input, "本次执行或停止结果尚未确认，已保留记录且不会自动重试。后续消息可继续发送。", "failed")
 			continue
 		}
 		text := "当前无任务，等待队列已清空。"
@@ -722,19 +711,10 @@ func (w *channelWorker) finishControls() {
 		w.m.reply(w.app, c.input, text, effect)
 	}
 	w.mu.Lock()
-	if len(w.controls) == 0 && !w.blocked.Load() {
-		if realApp(w.app) {
-			ctx, cancel := w.m.writeContext()
-			err := w.m.repo.SetChannelControl(ctx, w.id, "", "open")
-			cancel()
-			if err != nil {
-				w.blocked.Store(true)
-				w.mu.Unlock()
-				return
-			}
-		}
+	if len(w.controls) == 0 {
 		w.barrier = false
 		w.controlError = false
+		w.stopUnconfirmed = false
 	}
 	w.mu.Unlock()
 }

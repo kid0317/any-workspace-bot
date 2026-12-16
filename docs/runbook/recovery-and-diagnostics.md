@@ -1,6 +1,10 @@
 # 确认恢复与本机诊断
 
-needs_review表示停止或外部副作用尚未核对。先确认实际执行已停、核查发送/文件/其他外部动作，避免重复操作；服务不会自动重放旧unknown。
+Run的`needs_review`表示该次执行或外部结果未确认，仅作为历史记录；不会锁住整个频道，也不要求人工解锁后才能发新消息。旧任务不会自动重跑，后续新消息正常排队。真正尚在执行/停止的任务继续占用当前worker，结束后自动处理队列；`/status`显示当前执行状态及最近任务的未确认结果。
+
+服务重启时保留未确认Run、原投递结果和历史，自动清除旧版本遗留的频道控制标记。核查某次未确认任务时，可通过轨迹与实际资源检查其副作用，避免人工重复执行。原Native绑定按兼容续接规则保留，不因历史结果未确认而自动清空上下文。
+
+下面的`channel recover`仅供兼容旧数据的精确维护，日常使用不需要执行：
 
 ```bash
 .runtime/anybot --config PRIVATE_CONFIG --env-file PRIVATE_ENV channel recover \
@@ -8,7 +12,7 @@ needs_review表示停止或外部副作用尚未核对。先确认实际执行�
   --confirm-stopped --confirm-effects-reviewed
 ```
 
-附件准备阶段尚无Run时，显式用`--expected-run none`匹配NULL屏障；省略expected-run不接受。陈旧ID、错App/频道、当前活跃执行/队列均拒绝。成功仅解目标频道屏障并同步本机Worker；残留running/starting DB状态归为needs_review，保留原未知效果/投递结果，不标成功。随后发送新消息或按正常/new流程操作。
+若旧数据尚无Run，显式用`--expected-run none`匹配NULL标记；省略expected-run不接受。陈旧ID、错App/频道、当前活跃执行/队列均拒绝。该兼容操作保留原未知效果/投递结果，不标成功。
 
 每个真实Run有一份私有`run-events/RUN_ID.ndjson`，记录原生请求/响应、事件与实际终态，已剥离已知运行Secret；没有外部Trace上传。`anybot history record --ref run:RUN_ID`沿原分片查询给出轨迹和来源路径。同会话累计Usage仅合计真实报告，缺失不估算，/status和Run历史可查。
 

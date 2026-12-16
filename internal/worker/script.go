@@ -45,7 +45,7 @@ func (w *channelWorker) processScript(ctx context.Context, cancelRun context.Can
 		result, err := m.options.Scripts.Run(ctx, invocation)
 		done <- completion{result: result, err: err}
 	}()
-	shutdown, cancelRequested, timedOut := false, false, false
+	shutdown, cancelRequested, timedOut, stopUnconfirmed := false, false, false, false
 	runDeadline := ctx.Done()
 	stopCh := w.stop
 	var stopTimer *time.Timer
@@ -86,17 +86,12 @@ func (w *channelWorker) processScript(ctx context.Context, cancelRun context.Can
 				stopDeadline = stopTimer.C
 			}
 		case <-stopDeadline:
-			write, finish := m.writeContext()
-			_ = m.repo.FinishRun(write, run.ID, "needs_review", "", "script_stop_unconfirmed")
-			if realApp(app) {
-				_ = m.repo.SetChannelControl(write, w.id, run.ID, "needs_review")
-			}
-			finish()
-			w.blocked.Store(true)
-			w.mu.Lock()
-			w.barrier = true
-			w.mu.Unlock()
-			return shutdown
+			stopDeadline = nil
+			stopUnconfirmed = true
+			w.stopUnconfirmed = true
+			m.logger.Warn("script_stop_unconfirmed", "run_id", run.ID)
+			// A slow executor still owns this worker. Keep waiting for its
+			// actual exit instead of installing a permanent manual recovery gate.
 		}
 	}
 	if stopTimer != nil {
@@ -110,21 +105,17 @@ func (w *channelWorker) processScript(ctx context.Context, cancelRun context.Can
 	} else if completed.err != nil || completed.result.ExitCode != 0 {
 		state, code = "failed", "script_failed"
 	}
+	if stopUnconfirmed {
+		state, code = "needs_review", "script_stop_unconfirmed"
+	}
 	write, finish := m.writeContext()
 	journal("script_result", completed.result)
 	journal("terminal", map[string]any{"state": state, "error_code": code})
 	err := m.repo.FinishScriptRun(write, run.ID, state, completed.result.Output, code, completed.result)
 	finish()
 	if err != nil {
-		w.blocked.Store(true)
-		w.mu.Lock()
-		w.barrier = true
-		w.mu.Unlock()
-		if realApp(app) {
-			write, finish = m.writeContext()
-			_ = m.repo.SetChannelControl(write, w.id, run.ID, "needs_review")
-			finish()
-		}
+		w.stopUnconfirmed = true
+		m.logger.Error("script_terminal_persist_failed", "run_id", run.ID)
 		return shutdown
 	}
 	if invocation.Silent {

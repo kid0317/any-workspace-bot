@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"log/slog"
 	"strings"
 	"sync"
 	"testing"
@@ -577,11 +579,28 @@ func TestScheduledScriptSkipsEngineAndSilentSuppressesDelivery(t *testing.T) {
 	t.Fatal("script metadata was not persisted")
 }
 
-func TestScheduledScriptUnconfirmedStopPersistsChannelBarrier(t *testing.T) {
+type scriptStopLog struct {
+	slog.Handler
+	timedOut chan struct{}
+}
+
+func (h *scriptStopLog) Handle(_ context.Context, r slog.Record) error {
+	if r.Message == "script_stop_unconfirmed" {
+		select {
+		case h.timedOut <- struct{}{}:
+		default:
+		}
+	}
+	return nil
+}
+
+func TestScheduledScriptUnconfirmedStopWaitsForExitThenReleasesChannel(t *testing.T) {
 	e := &fakeEngine{}
 	client := &fakeClient{}
 	runner := &fakeScriptRunner{started: make(chan struct{}), gate: make(chan struct{}), ignoreCancel: true}
 	m, r, a, _ := setup(t, e, client, Options{Scripts: runner, StopTimeout: 10 * time.Millisecond})
+	observed := make(chan struct{}, 1)
+	m.logger = slog.New(&scriptStopLog{Handler: slog.NewTextHandler(io.Discard, nil), timedOut: observed})
 	a.Profile = domain.Profile{ID: "real", Engine: "codex"}
 	invocation := domain.ScheduledInvocation{ID: "scheduled-script-stop", TaskID: "task-script-stop", ClaimToken: "claim-script-stop", Kind: "script", Payload: "sleep", Silent: true, AppID: a.ID, ChannelID: "app:p2p:chat", ChatID: "chat", ChatType: "p2p", OwnerOpenID: "owner", WorkspaceDir: a.WorkspaceDir, OSIdentity: "bot", Profile: a.Profile}
 	if err := m.AcceptScheduled(context.Background(), a, invocation); err != nil {
@@ -589,15 +608,24 @@ func TestScheduledScriptUnconfirmedStopPersistsChannelBarrier(t *testing.T) {
 	}
 	<-runner.started
 	accept(t, m, a, input("cancel-script", "/cancel", "owner", "chat"))
-	waitFor(t, func() bool {
-		r.mu.Lock()
-		defer r.mu.Unlock()
-		return r.controls["app:p2p:chat"] == "needs_review"
-	})
+	select {
+	case <-observed:
+	case <-time.After(time.Second):
+		close(runner.gate)
+		t.Fatal("script stop deadline was not observed")
+	}
+	if m.Snapshot().Running != 1 {
+		close(runner.gate)
+		t.Fatal("script owner released before its actual exit")
+	}
 	close(runner.gate)
+	waitFor(t, func() bool { return len(r.doneRuns()) == 1 && m.Snapshot().Stopping == 0 })
+	if r.doneRuns()[0].State != "needs_review" {
+		t.Fatal("unknown script result was erased")
+	}
 }
 
-func TestScheduledScriptTerminalPersistenceFailureKeepsBarrier(t *testing.T) {
+func TestScheduledScriptTerminalPersistenceFailureDoesNotLockChannel(t *testing.T) {
 	e := &fakeEngine{}
 	m, r, a, _ := setup(t, e, &fakeClient{}, Options{Scripts: &fakeScriptRunner{output: "done"}})
 	a.Profile = domain.Profile{ID: "real", Engine: "codex"}
@@ -608,12 +636,15 @@ func TestScheduledScriptTerminalPersistenceFailureKeepsBarrier(t *testing.T) {
 	}
 	waitFor(t, func() bool {
 		r.mu.Lock()
-		defer r.mu.Unlock()
-		return r.controls["app:p2p:chat"] == "needs_review"
+		created := len(r.runs) == 1
+		r.mu.Unlock()
+		return created && m.Snapshot().Running == 0
 	})
-	if m.Snapshot().Stopping != 1 {
-		t.Fatal("terminal persistence failure released channel")
+	if m.Snapshot().Stopping != 0 {
+		t.Fatal("terminal persistence failure locked channel")
 	}
+	accept(t, m, a, input("after-script-error", "next message", "owner", "chat"))
+	waitFor(t, func() bool { return len(r.doneRuns()) == 1 })
 }
 
 func TestScheduledScriptDeliveryPersistenceFailureIsVisible(t *testing.T) {

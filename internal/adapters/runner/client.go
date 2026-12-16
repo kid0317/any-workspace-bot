@@ -52,13 +52,14 @@ type Client struct {
 	cmd            *exec.Cmd
 	input          io.WriteCloser
 	output         io.ReadCloser
-	writer         sync.Mutex
+	writer         chan struct{}
 	mu             sync.Mutex
 	pending        map[string]chan Frame
 	events         chan Frame
 	readDone, done chan struct{}
 	next           int64
 	closed         bool
+	writeFailed    bool
 	closeOnce      sync.Once
 	children       map[int]string
 }
@@ -67,7 +68,7 @@ func Start(command, env []string, cwd string) (*Client, error) {
 	if len(command) == 0 {
 		return nil, errors.New("runner_command_missing")
 	}
-	c := &Client{pending: map[string]chan Frame{}, events: make(chan Frame, 256), readDone: make(chan struct{}), done: make(chan struct{}), children: map[int]string{}}
+	c := &Client{writer: make(chan struct{}, 1), pending: map[string]chan Frame{}, events: make(chan Frame, 256), readDone: make(chan struct{}), done: make(chan struct{}), children: map[int]string{}}
 	c.cmd = exec.Command(command[0], command[1:]...)
 	c.cmd.Env = env
 	c.cmd.Dir = cwd
@@ -136,19 +137,66 @@ closed:
 	c.mu.Unlock()
 }
 func (c *Client) Send(f Frame) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	return c.send(ctx, f)
+}
+
+func (c *Client) send(ctx context.Context, f Frame) error {
 	raw, err := json.Marshal(f)
 	if err != nil {
 		return errors.New("runner_frame_invalid")
 	}
-	c.writer.Lock()
-	defer c.writer.Unlock()
+	select {
+	case c.writer <- struct{}{}:
+		defer func() { <-c.writer }()
+	case <-ctx.Done():
+		return errors.New("runner_call_timeout")
+	case <-c.readDone:
+		return errors.New("runner_closed")
+	}
+	if ctx.Err() != nil {
+		return errors.New("runner_call_timeout")
+	}
 	c.mu.Lock()
-	closed := c.closed
+	closed, failed := c.closed, c.writeFailed
 	c.mu.Unlock()
+	if failed {
+		return errors.New("runner_write_unconfirmed")
+	}
 	if closed {
 		return errors.New("runner_closed")
 	}
-	if _, err = c.input.Write(append(raw, '\n')); err != nil {
+	pipe, ok := c.input.(*os.File)
+	if !ok {
+		return errors.New("runner_pipe_deadline_unavailable")
+	}
+	deadline := time.Now().Add(30 * time.Second)
+	if at, ok := ctx.Deadline(); ok && at.Before(deadline) {
+		deadline = at
+	}
+	if err := pipe.SetWriteDeadline(deadline); err != nil {
+		return errors.New("runner_pipe_deadline_unavailable")
+	}
+	cancelled := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() { _ = pipe.SetWriteDeadline(time.Now()); close(cancelled) })
+	frame := append(raw, '\n')
+	n, err := pipe.Write(frame)
+	if !stop() {
+		<-cancelled
+	}
+	_ = pipe.SetWriteDeadline(time.Time{})
+	if err != nil || n != len(frame) {
+		// A partial NDJSON frame cannot be followed by another request. Keep
+		// reading existing replies, but never replay or kill the shared process.
+		if n > 0 {
+			c.mu.Lock()
+			c.writeFailed = true
+			c.mu.Unlock()
+		}
+		if ctx.Err() != nil {
+			return errors.New("runner_call_timeout")
+		}
 		return errors.New("runner_write_failed")
 	}
 	return nil
@@ -169,7 +217,7 @@ func (c *Client) Call(ctx context.Context, method string, params any) (json.RawM
 	if err != nil {
 		return nil, errors.New("runner_params_invalid")
 	}
-	if err = c.Send(Frame{ID: id, Method: method, Params: raw}); err != nil {
+	if err = c.send(ctx, Frame{ID: id, Method: method, Params: raw}); err != nil {
 		return nil, err
 	}
 	select {

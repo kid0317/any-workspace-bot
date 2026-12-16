@@ -19,6 +19,7 @@ func (w *channelWorker) prepareInput(ctx context.Context, cancel context.CancelF
 	go func() { prepared, err := w.prepareMessage(ctx, app, in); done <- result{prepared, err} }()
 	stopC, deadline := w.stop, ctx.Done()
 	shutdown := false
+	unconfirmed := false
 	var timer *time.Timer
 	var timeout <-chan time.Time
 	defer func() {
@@ -50,13 +51,16 @@ func (w *channelWorker) prepareInput(ctx context.Context, cancel context.CancelF
 		case <-deadline:
 			requestStop()
 		case <-timeout:
-			w.blocked.Store(true)
-			write, end := m.writeContext()
-			_ = m.repo.SetChannelControl(write, w.id, "", "needs_review")
-			end()
-			m.reject(w.app, in, "failed", "attachment_stop_unconfirmed", "附件停止结果待核对，暂不能启动下一项。")
-			return in, shutdown, false
+			timeout = nil
+			unconfirmed = true
+			w.stopUnconfirmed = true
+			m.reject(w.app, in, "failed", "attachment_stop_unconfirmed", "附件处理仍在停止中，结束后会继续处理后续消息。")
+			// Retain actual ownership until the preparer exits, then release
+			// the temporary stop coordination without a persistent channel lock.
 		case prepared := <-done:
+			if unconfirmed {
+				return in, shutdown, false
+			}
 			w.mu.Lock()
 			stopping := w.barrier
 			w.mu.Unlock()

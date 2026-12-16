@@ -1,5 +1,7 @@
 # App 生命周期与连续重启
 
+Linux生成的systemd user unit对异常退出使用`Restart=on-failure`、`RestartSec=10s`，开机数据库稍晚就绪时会自动重试。主动stop不会自动拉起；controller人工start仍遵守startup预算，超时主动清理并报错，不伪装ready。延迟重启helper显式保留调用者PATH，使用户安装的Node/npx/uvx路径在独立user unit中继续可用，不导出凭据或source env。固定Runtime的路径/hash应保持一致，升级全局CLI后须按引擎指南重新验证，不能只启动Receiver就认定模型可用。
+
 本机可信维护Agent使用`.runtime/anybot`，从项目根执行；其他目录调用时给绝对`--config`和`--env-file`。普通飞书业务工具不包含全局服务管理权限。JSON隐藏Secret；原始配置、env与数据库备份留私有目录。
 
 ```bash

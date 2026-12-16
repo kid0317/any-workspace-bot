@@ -161,11 +161,9 @@ func TestS02RecoverySettlesUnsentDeliveryWithoutOverwritingUnknown(t *testing.T)
 	m.ExpectQuery("SELECT DATABASE").WillReturnRows(sqlmock.NewRows([]string{"database"}).AddRow("any_workspace_bot_dev"))
 	m.ExpectBegin()
 	for _, q := range []string{
-		"UPDATE chat_groups c JOIN awb_runs r.*JOIN awb_schedule_links",
 		"UPDATE awb_runs r JOIN awb_schedule_links.*needs_review",
 		"UPDATE awb_runs r JOIN awb_schedule_links.*interrupted",
 		"UPDATE awb_sessions s JOIN awb_runs r.*JOIN awb_schedule_links",
-		"UPDATE chat_groups c JOIN awb_runs",
 		"UPDATE awb_runs r JOIN awb_sessions",
 		"UPDATE awb_receipts q JOIN awb_runs",
 		"UPDATE messages m JOIN awb_receipts.*needs_review",
@@ -176,6 +174,7 @@ func TestS02RecoverySettlesUnsentDeliveryWithoutOverwritingUnknown(t *testing.T)
 		"UPDATE awb_delivery_slots SET state='unknown'.*state='in_flight'",
 		"UPDATE awb_runs SET delivery_state='interrupted' WHERE delivery_state='pending'",
 		"UPDATE awb_delivery_slots SET state='cancelled'.*state='pending'",
+		"UPDATE chat_groups SET control_state='open',control_run_id=NULL WHERE control_state IN",
 	} {
 		m.ExpectExec(q).WillReturnResult(sqlmock.NewResult(0, 1))
 	}

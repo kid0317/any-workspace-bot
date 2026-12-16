@@ -161,7 +161,7 @@ func serviceCommand(args []string, path, env string, c config.Config, out io.Wri
 		absolute, _ := filepath.Abs(path)
 		absoluteEnv, _ := filepath.Abs(env)
 		if e == nil {
-			cmd := exec.CommandContext(ctx, "systemd-run", "--user", "--quiet", "--collect", "--unit=any-workspace-bot-restart-"+r.ID, "--property=Type=exec", "--working-directory="+root, exe, "--config", absolute, "--env-file", absoluteEnv, "service", "restart-run", "--id", r.ID)
+			cmd := restartHelperCommand(ctx, root, exe, absolute, absoluteEnv, r.ID)
 			if cmd.Run() != nil {
 				e = errors.New("independent_restart_helper_failed")
 			}
@@ -178,6 +178,10 @@ func serviceCommand(args []string, path, env string, c config.Config, out io.Wri
 	default:
 		return errors.New("unknown service operation")
 	}
+}
+
+func restartHelperCommand(ctx context.Context, root, exe, path, env, id string) *exec.Cmd {
+	return exec.CommandContext(ctx, "systemd-run", "--user", "--quiet", "--collect", "--unit=any-workspace-bot-restart-"+id, "--property=Type=exec", "--setenv=PATH="+os.Getenv("PATH"), "--working-directory="+root, exe, "--config", path, "--env-file", env, "service", "restart-run", "--id", id)
 }
 
 func executeRestart(ctx context.Context, s *storage.Store, id, path, env string, c config.Config) (err error) {

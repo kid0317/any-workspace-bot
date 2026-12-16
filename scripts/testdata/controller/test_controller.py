@@ -86,6 +86,10 @@ class Controller(unittest.TestCase):
         self.assertFalse((self.root / "sourced-env").exists())
         unit = (self.root / ".runtime/any-workspace-bot-dev.service").read_text()
         self.assertIn("TimeoutStopSec=65s", unit)
+        # On boot the database may start after this user service. Failed
+        # starts must retry; explicit stop must retain systemd's stop semantics.
+        self.assertIn("Restart=on-failure\n", unit)
+        self.assertIn("RestartSec=10s\n", unit)
         # User-installed runtimes (Node/npx/uvx) must survive systemd's shorter
         # default PATH without sourcing a credential-bearing shell env file.
         self.assertIn('Environment="PATH='+self.env['PATH']+'"', unit)
