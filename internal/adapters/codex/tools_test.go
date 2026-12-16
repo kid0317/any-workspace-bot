@@ -67,6 +67,7 @@ def emit(x): print(json.dumps(x),flush=True)
 def callback(i,turn,tool): emit({'id':i,'method':'item/tool/call','params':{'threadId':'thread','turnId':turn,'callId':i,'tool':tool,'arguments':{'document_url':'https://example.feishu.cn/docx/test'}}})
 for line in sys.stdin:
  r=json.loads(line);m=r.get('method');p=r.get('params',{});v={}
+ if m=='thread/backgroundTerminals/list':v={'data':[]}
  if m=='thread/start':
   assert len(p['dynamicTools'])==28
   assert all(x['namespace']=='feishu' and x['inputSchema'] and x['description'] for x in p['dynamicTools'])
@@ -109,6 +110,7 @@ if '--version' in sys.argv: print('codex-cli 0.166.0');sys.exit()
 def emit(x): print(json.dumps(x),flush=True)
 for line in sys.stdin:
  r=json.loads(line);m=r.get('method');p=r.get('params',{});v={}
+ if m=='thread/backgroundTerminals/list':v={'data':[]}
  if m=='thread/start':
   assert len(p['dynamicTools'])==28
   v={'thread':{'id':'thread'},'model':p['model'],'modelProvider':'anybot','cwd':p['cwd']}

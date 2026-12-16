@@ -330,19 +330,10 @@ func (a *Adapter) execute(ctx context.Context, p *pool, r *nativeRun, h *engineg
 		execution.NativeState = native
 		execution.CleanupState = "native_turn_stopped"
 		if native == "unknown" {
-			closeCtx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
-			clean := p.client.Close(closeCtx)
-			cancel()
-			if clean {
-				execution.CleanupState = "owned_processes_exited"
-			} else {
-				state = "needs_review"
-				execution.CleanupState = "unconfirmed"
-			}
-			if s.Profile.RuntimeAddress != "" {
-				state = "needs_review"
-				execution.CleanupState = "remote_cleanup_unconfirmed"
-			}
+			// A pool hosts other threads. An uncertain turn is not authority
+			// to kill their server or claim that its commands have stopped.
+			state = "needs_review"
+			execution.CleanupState = "unconfirmed"
 		}
 		h.Finish(enginegateway.Terminal{State: state, ErrorCode: code, Execution: execution})
 	}
@@ -372,6 +363,24 @@ func (a *Adapter) execute(ctx context.Context, p *pool, r *nativeRun, h *engineg
 		r.closeTools()
 		execution.NativeState = "not_started"
 		execution.CleanupState = "not_started"
+		h.Finish(enginegateway.Terminal{State: "cancelled", ErrorCode: "cancelled_before_native_start", Execution: execution})
+		return
+	default:
+	}
+	before, err := backgroundTerminals(callCtx, call, s.NativeID)
+	if err != nil {
+		cancel()
+		finish("failed", "native_terminal_list_unconfirmed", "not_started")
+		return
+	}
+	if ctx.Err() != nil {
+		h.RequestStop()
+	}
+	select {
+	case <-h.StopRequested():
+		cancel()
+		execution.NativeState, execution.CleanupState = "not_started", "not_started"
+		r.closeTools()
 		h.Finish(enginegateway.Terminal{State: "cancelled", ErrorCode: "cancelled_before_native_start", Execution: execution})
 		return
 	default:
@@ -516,6 +525,22 @@ func (a *Adapter) execute(ctx context.Context, p *pool, r *nativeRun, h *engineg
 				}
 				execution.NativeState = v.Turn.Status
 				execution.CleanupState = "native_turn_stopped"
+				stopping := v.Turn.Status == "interrupted" || ctx.Err() != nil
+				select {
+				case <-h.StopRequested():
+					stopping = true
+				default:
+				}
+				if stopping {
+					cleanupCtx, stop := context.WithTimeout(context.Background(), a.requestTimeout())
+					err := stopRunTerminals(cleanupCtx, call, s.NativeID, before)
+					stop()
+					if err != nil {
+						state, code, execution.CleanupState = "needs_review", "native_terminal_stop_unconfirmed", "unconfirmed"
+					} else {
+						execution.CleanupState = "run_terminals_stopped"
+					}
+				}
 				if tail := filter.Flush(); tail != "" {
 					h.Emit(enginegateway.Event{Type: "delta", Text: tail})
 				}

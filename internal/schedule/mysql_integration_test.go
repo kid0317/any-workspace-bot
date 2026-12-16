@@ -3,6 +3,7 @@ package schedule
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"testing"
 	"time"
@@ -101,9 +102,40 @@ func TestS06MySQLScheduleToolClaimAndTerminal(t *testing.T) {
 	if err != nil || len(due) != 1 || due[0].ID != task.ID || !due[0].NextRunAt.Equal(task.NextRunAt) {
 		t.Fatalf("due=%+v err=%v", due, err)
 	}
-	claimed, err := repository.ClaimDue(ctx, DueClaim{TaskID: task.ID, ObservedVersion: task.Version, ObservedSlot: task.NextRunAt, Now: task.NextRunAt.Add(time.Second)})
-	if err != nil || claimed.ID == "" || claimed.Binding.Profile.ID != "fixture" {
-		t.Fatalf("claimed=%+v err=%v", claimed, err)
+	// Two schedulers observing one version/slot must publish only one run.
+	start := make(chan struct{})
+	results := make(chan struct {
+		run ClaimedRun
+		err error
+	}, 2)
+	for range 2 {
+		go func() {
+			<-start
+			run, err := repository.ClaimDue(ctx, DueClaim{TaskID: task.ID, ObservedVersion: task.Version, ObservedSlot: task.NextRunAt, Now: task.NextRunAt.Add(time.Second)})
+			results <- struct {
+				run ClaimedRun
+				err error
+			}{run, err}
+		}()
+	}
+	close(start)
+	var claimed ClaimedRun
+	winners := 0
+	for range 2 {
+		result := <-results
+		if result.err == nil {
+			claimed = result.run
+			winners++
+		} else if !errors.Is(result.err, ErrClaimConflict) {
+			t.Fatalf("concurrent claim: %v", result.err)
+		}
+	}
+	var slots int
+	if err := store.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM scheduled_task_runs WHERE task_id=?`, task.ID).Scan(&slots); err != nil {
+		t.Fatal(err)
+	}
+	if winners != 1 || slots != 1 || claimed.ID == "" || claimed.Binding.Profile.ID != "fixture" {
+		t.Fatalf("winners=%d slots=%d claimed=%+v", winners, slots, claimed)
 	}
 	if err := store.QueueScheduledClaim(ctx, claimed.ID, claimed.ClaimToken); err != nil {
 		t.Fatalf("real MySQL queue publication failed: %v", err)

@@ -10,6 +10,18 @@ import (
 	"github.com/kid0317/any-workspace-bot/internal/domain"
 )
 
+func TestRecentRunReadsScriptWithoutNativeSession(t *testing.T) {
+	s, m := mockStore(t)
+	m.ExpectQuery("SELECT id,session_id,channel_id.*FROM awb_runs").WithArgs("channel").WillReturnRows(sqlmock.NewRows([]string{"id", "session_id", "channel_id", "app_id", "state", "error_code", "profile_json", "input_message_ids", "final_text", "delivery_state", "started_at", "completed_at", "usage_json", "native_execution_json"}).AddRow("script-run", nil, "channel", "app", "succeeded", "", `{}`, `[]`, "output", "skipped_silent", nil, nil, nil, nil))
+	run, err := s.RecentRun(context.Background(), "channel")
+	if err != nil || run == nil || run.ID != "script-run" || run.SessionID != "" || run.FinalText != "output" {
+		t.Fatalf("script run unreadable: %+v %v", run, err)
+	}
+	if err := m.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestDetachedSessionPersistsAndArchivesWithoutChannelBinding(t *testing.T) {
 	s, m := mockStore(t)
 	session := domain.Session{ID: "detached", AppID: "app", ChannelID: "channel", WorkspaceDir: "/workspace", Engine: "claude", State: "active", Profile: domain.Profile{ID: "profile", Engine: "claude"}}

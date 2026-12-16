@@ -104,7 +104,7 @@ GRANT ALL PRIVILEGES ON any_workspace_bot.* TO 'anybot'@'localhost';
 
 ## 5. 接入飞书与模型
 
-按照[飞书配置](feishu.md)准备App Secret、Bot和长连接事件，再按[README Quickstart](../README.md#quickstart)注册App、切`chat`并重启。只有设置了`--codex-model`才会生成`codex-native`；若先做了最小安装，可按[引擎指南](engines.md)添加Profile，无需删除现有配置或重新生成key。
+按照[飞书配置](feishu.md)准备App Secret、Bot和长连接事件，再按[README Quickstart](../README.md#quickstart)注册App、切`chat`并重启。只有设置了`--codex-model`才会生成`codex-native`；若先做了最小安装，先切`chat`并重启至`admin_idle`（尚无启用App，Receiver为0），再按[引擎指南](engines.md)在线添加Profile。db-only仅供数据库自检，不提供模型/Profile管理接口；无需删除现有配置或重新生成key。
 
 首次验收：真实单聊/精确@消息应获得模型回复；连续两轮记忆相同，`/status`显示实际Profile/Run/投递状态。图片/文件、文档和语音还需要对应飞书权限及依赖，不因基础安装ready就宣称全部外部功能可用。
 

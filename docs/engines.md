@@ -24,7 +24,7 @@ codex --version
 codex login
 ```
 
-选择账号`/model`里存在的ID。新安装可直接`scripts/setup.py --codex-model MODEL_ID`。已有最小安装时，保持服务db-only在线，在仓库根导出不含密钥的Profile：
+选择账号`/model`里存在的ID。新安装可直接`scripts/setup.py --codex-model MODEL_ID`。已有最小安装时，先完成db-only数据库自检，再将配置的`runtime.mode`设为`chat`并重启。没有启用App时，服务以`admin_idle`运行、Receiver为0，可在线管理模型与Profile；db-only不提供这些管理接口。然后在仓库根导出不含密钥的Profile：
 
 ```bash
 python3 scripts/setup.py --profile-only --codex-model MODEL_ID > .private/dev/codex-profile.json

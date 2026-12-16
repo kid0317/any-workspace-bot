@@ -26,6 +26,7 @@ def emit(x): print(json.dumps(x),flush=True)
 injected=False
 for line in sys.stdin:
  r=json.loads(line);m=r.get('method');p=r.get('params',{});v={}
+ if m=='thread/backgroundTerminals/list':v={'data':[]}
  if m in ('thread/start','thread/resume'):
   assert p['sandbox']=='danger-full-access' and p['approvalPolicy']=='never'
   v={'thread':{'id':p.get('threadId','native-thread')},'model':p['model'],'modelProvider':'anybot','cwd':p['cwd']}
@@ -111,6 +112,7 @@ import sys,json,time,pathlib
 if '--version' in sys.argv: print('codex-cli 0.166.0');sys.exit()
 for line in sys.stdin:
  r=json.loads(line);m=r.get('method');p=r.get('params',{});v={}
+ if m=='thread/backgroundTerminals/list':v={'data':[]}
  if m=='thread/start':v={'thread':{'id':'thread'},'model':p['model'],'modelProvider':'anybot','cwd':p['cwd']}
  if m=='thread/inject_items':pathlib.Path('inject-seen').touch();time.sleep(.25)
  if m=='turn/start':pathlib.Path('query-started').touch();v={'turn':{'id':'turn'}}

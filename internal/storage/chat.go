@@ -559,13 +559,15 @@ func (s *Store) RecentRun(ctx context.Context, channel string) (*domain.Run, err
 	var v domain.Run
 	var profile, ids, usage, execution []byte
 	var started, completed sql.NullTime
-	err := s.DB.QueryRowContext(ctx, `SELECT id,session_id,channel_id,app_id,state,error_code,profile_json,input_message_ids,final_text,delivery_state,started_at,completed_at,usage_json,native_execution_json FROM awb_runs WHERE channel_id=? ORDER BY created_at DESC,id DESC LIMIT 1`, channel).Scan(&v.ID, &v.SessionID, &v.ChannelID, &v.AppID, &v.State, &v.ErrorCode, &profile, &ids, &v.FinalText, &v.DeliveryState, &started, &completed, &usage, &execution)
+	var session sql.NullString
+	err := s.DB.QueryRowContext(ctx, `SELECT id,session_id,channel_id,app_id,state,error_code,profile_json,input_message_ids,final_text,delivery_state,started_at,completed_at,usage_json,native_execution_json FROM awb_runs WHERE channel_id=? ORDER BY created_at DESC,id DESC LIMIT 1`, channel).Scan(&v.ID, &session, &v.ChannelID, &v.AppID, &v.State, &v.ErrorCode, &profile, &ids, &v.FinalText, &v.DeliveryState, &started, &completed, &usage, &execution)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil || json.Unmarshal(profile, &v.Profile) != nil || json.Unmarshal(ids, &v.MessageIDs) != nil {
 		return nil, errors.New("chat_run_read_failed")
 	}
+	v.SessionID = session.String
 	v.StartedAt, v.CompletedAt = started.Time, completed.Time
 	if len(usage) > 0 && json.Unmarshal(usage, &v.Usage) != nil {
 		return nil, errors.New("run_usage_read_failed")

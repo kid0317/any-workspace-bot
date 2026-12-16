@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/base64"
 	"errors"
 	"flag"
 	"fmt"
@@ -151,6 +150,15 @@ func run() int {
 	toolClients := make(map[string]feishuaction.Client)
 	actions := &feishuaction.Service{Clients: toolClients, Ledger: store, ResultLedger: store, ReplayLedger: store}
 	if cfg.Runtime.Mode == "chat" {
+		// Prepare once before accepting management or App requests, including
+		// admin_idle startup with no enabled Apps. Never generate a replacement key.
+		protector, protectorErr := loadToolResultProtector(*envPath)
+		actions.Protector = protector
+		if protectorErr == nil {
+			store.AttachmentProtector = actions.Protector
+			encoded, _ := config.ResolveEnvValue(*envPath, "ANYBOT_TOOL_RESULT_KEY")
+			manager.AddSecrets(encoded)
+		}
 		gateway = enginegateway.New(enginegateway.NewMock(3 * time.Second))
 		secret := func(p domain.Profile) (string, error) {
 			value, err := config.ResolveEnvValue(*envPath, p.CredentialRef)
@@ -176,7 +184,7 @@ func run() int {
 		_ = gateway.Register("antigravity", antigravityAdapter)
 		agentConfig = channelconfig.New(cfg, *configPath, *envPath, store, func(ctx context.Context, p domain.Profile) error {
 			if (p.ToolCatalog != "" || p.InputPolicy != "") && actions.Protector == nil {
-				return errors.New("tool_result_key_unavailable_restart_required")
+				return protectorErr
 			}
 			probe, cancel := context.WithTimeout(ctx, cfg.Timeouts.NativeRequest)
 			defer cancel()
@@ -281,15 +289,7 @@ func run() int {
 			app, err := agentConfig.ResolveApp(ctx, app, domain.Input{})
 			profile := app.Profile
 			if err == nil && (profile.ToolCatalog != "" || profile.InputPolicy != "") && actions.Protector == nil {
-				encoded, keyErr := config.ResolveEnvValue(*envPath, "ANYBOT_TOOL_RESULT_KEY")
-				key, decodeErr := base64.StdEncoding.DecodeString(encoded)
-				if keyErr != nil || decodeErr != nil || len(key) != 32 {
-					err = errors.New("tool_result_key_invalid")
-				} else {
-					actions.Protector, err = feishuaction.NewResultProtector([]feishuaction.KeyConfig{{Version: 1, Key: key}})
-					store.AttachmentProtector = actions.Protector
-					manager.AddSecrets(encoded)
-				}
+				err = errors.New("tool_result_key_invalid")
 			}
 			if err == nil {
 				probe, cancel := context.WithTimeout(ctx, cfg.Timeouts.NativeRequest)

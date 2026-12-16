@@ -20,6 +20,7 @@
 - 通用Skill资源优先复用.agents结构，若Engine需专属入口则根据P0配置受控入口并查一致性，不假设所有SDK会发现同一路径。入口写触发/流程/约束，长参考放支持目录。
 - 记忆为按需导航，不宣称自动注入；只改用户授权的项目知识，不触碰全局跨会话记忆库。当前状态附日期/来源，流水与历史留在记录中。
 - 使用当前工具canonical名、Schema及输入manifest的真实附件路径；App/接收人由宿主绑定，不能由模型硬编码路由ID。
+- 旧Bot生成的Skill若将基础工具示例写成固定白名单，先核对其来源与本轮实际暴露的Schema，再更新过时说明；保留业务权限和宿主绑定限制。修改Skill不会升级旧Native Thread的工具集，不能擅自清会话或伪造未暴露的工具。
 - 计划由schedule.list_own/create/update管理，停用用enabled=false和返回的id/version；YAML仅在明确支持时作导入资料，不作为当前调度真相。
 - 全局Skill保留原.agents/.codex/.claude源目录；跨Runtime不能假定自动发现。宿主按需给出真实来源索引，冲突用来源限定名、裸名按项目/当前Runtime来源优先。Claude可用不带settings/MCP/认证的额外project view（skills_path指向view/.claude/skills、SDK add_dirs启用project来源），核对能力广告及真实Skill调用；AGY原生可按显式索引读取，API走skills_paths。Codex原生不重复全局规则，仅补其原目录外来源。MCP/插件及认证不跨引擎盲目复制。
 - 文件写后读回；必要时对单个业务文件原子替换，不建立跨App/Workspace全局锁，也不为规范化串行化所有引擎。

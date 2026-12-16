@@ -30,6 +30,8 @@
 - [贡献指南](../CONTRIBUTING.md)
 - [安全边界与问题报告](../SECURITY.md)
 - [验证范围](verification.md)
+- [产品测试设计与场景准入](testing/product-test-design.md)
+- [QA修复与验证记录](testing/qa-remediation.md)
 - [提交/发布检查](open-source-readiness.md)
 
 公开文档描述可复用的产品行为；个人运行数据、迁移清单、历史Story审计与原始聊天不随仓库发布。缺少真实账号、外部权限或实机时，会明确标记验证边界。
