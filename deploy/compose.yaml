@@ -1,0 +1,26 @@
+services:
+  bot:
+    profiles: [bot]
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+      target: bot
+    network_mode: host
+    restart: unless-stopped
+    volumes:
+      - ${ANYBOT_PRIVATE_DIR:?absolute private config directory}:/config
+      - ${ANYBOT_WORKSPACE:?absolute workspace}:${ANYBOT_WORKSPACE}
+      - ${ANYBOT_STATE_ROOT:?absolute runtime state root}:${ANYBOT_STATE_ROOT}
+    stop_grace_period: 65s
+  bridge:
+    profiles: [bridge]
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+      target: bridge
+    ports:
+      - 127.0.0.1:7070:7070
+    volumes:
+      - ${ANYBOT_WORKSPACE:?absolute workspace}:${ANYBOT_WORKSPACE}
+      - ${ANYBOT_STATE_ROOT:?absolute runtime state root}:${ANYBOT_STATE_ROOT}
+    stop_grace_period: 10s

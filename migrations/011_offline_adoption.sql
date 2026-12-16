@@ -1,0 +1,11 @@
+CREATE TABLE awb_adoptions (
+ migration_id CHAR(36) PRIMARY KEY,
+ database_name VARCHAR(64) NOT NULL,
+ baseline_digest CHAR(64) NOT NULL,
+ config_digest CHAR(64) NOT NULL,
+ phase VARCHAR(16) NOT NULL,
+ verified_generation VARCHAR(64) NOT NULL DEFAULT '',
+ updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+ALTER TABLE awb_receipts ADD COLUMN migration_id CHAR(36) NOT NULL DEFAULT '';
+ALTER TABLE awb_runs ADD COLUMN migration_id CHAR(36) NOT NULL DEFAULT '';

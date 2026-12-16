@@ -1,0 +1,3 @@
+inputs: [text]
+file_access: local_tools
+image_routes: {}

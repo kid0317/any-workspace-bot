@@ -1,0 +1,23 @@
+CREATE TABLE IF NOT EXISTS awb_tool_actions (
+  id CHAR(36) PRIMARY KEY,
+  app_id CHAR(36) NOT NULL,
+  channel_key VARCHAR(320) NOT NULL,
+  chat_group_id CHAR(36) NOT NULL,
+  session_id CHAR(36) NOT NULL,
+  run_id CHAR(36) NOT NULL,
+  call_id VARCHAR(128) NOT NULL,
+  tool VARCHAR(128) NOT NULL,
+  arguments_digest CHAR(64) NOT NULL,
+  state VARCHAR(32) NOT NULL,
+  result_enc MEDIUMBLOB NULL,
+  result_key_version INT NULL,
+  object_id_digest CHAR(64) NULL,
+  error_code VARCHAR(64) NULL,
+  created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  completed_at DATETIME(3) NULL,
+  updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+  CONSTRAINT fk_awb_tool_actions_app FOREIGN KEY (app_id) REFERENCES apps(id),
+  CONSTRAINT fk_awb_tool_actions_chat_group FOREIGN KEY (chat_group_id) REFERENCES chat_groups(id),
+  UNIQUE KEY uk_awb_tool_action (app_id, session_id, run_id, call_id),
+  KEY idx_awb_tool_actions_state (state, updated_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
